@@ -80,6 +80,14 @@ func TestHostGPUMetricsDescriptorsIncludeNodeLabel(t *testing.T) {
 		t.Errorf("hostGPUUtilizationdesc does not contain 'node' label: %s", hostGPUUtilString)
 	}
 
+	// Regression test: hami_host_gpu_memory_controller_utilization_ratio was
+	// missing the 'node' label, making it impossible to attribute memory-
+	// controller utilization to a specific node in a multi-node cluster.
+	hostGPUMemoryUtilString := hostGPUMemoryUtilizationdesc.String()
+	if !strings.Contains(hostGPUMemoryUtilString, `"node"`) && !strings.Contains(hostGPUMemoryUtilString, `node`) {
+		t.Errorf("hostGPUMemoryUtilizationdesc does not contain 'node' label: %s", hostGPUMemoryUtilString)
+	}
+
 	legacyHostGPUString := legacyHostGPUdesc.String()
 	if !strings.Contains(legacyHostGPUString, `"nodeid"`) && !strings.Contains(legacyHostGPUString, `nodeid`) {
 		t.Errorf("legacyHostGPUdesc does not contain 'nodeid' label: %s", legacyHostGPUString)
@@ -198,6 +206,7 @@ func TestCollectMemoryControllerUtilizationValue(t *testing.T) {
 	}
 	close(ch)
 	var found bool
+	var foundNodeLabel bool
 	for m := range ch {
 		var dm dto.Metric
 		if err := m.Write(&dm); err != nil {
@@ -208,10 +217,21 @@ func TestCollectMemoryControllerUtilizationValue(t *testing.T) {
 		}
 		if *dm.Gauge.Value == float64(wantMemory) {
 			found = true
+			// Regression check: the memory-controller utilization metric must
+			// carry a 'node' label so that multi-node clusters can distinguish
+			// per-node values in Prometheus/Grafana.
+			for _, lp := range dm.GetLabel() {
+				if lp.GetName() == "node" && lp.GetValue() == "test-node" {
+					foundNodeLabel = true
+				}
+			}
 		}
 	}
 	if !found {
 		t.Fatalf("expected memory controller utilization metric with value %v", wantMemory)
+	}
+	if !foundNodeLabel {
+		t.Errorf("hami_host_gpu_memory_controller_utilization_ratio is missing 'node' label on emitted metric")
 	}
 }
 
