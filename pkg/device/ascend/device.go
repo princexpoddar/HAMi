@@ -642,6 +642,11 @@ func (npu *Devices) Fit(devices []*device.DeviceUsage, request device.ContainerD
 			} else {
 				// If requesting multiple devices, select the best combination of cards.
 				combination := npu.computeBestCombination(nodeInfo, int(originReq), tmpDevs[k.Type])
+				if len(combination) != int(originReq) {
+					reason[common.AllocatedCardsInsufficientRequest] = len(combination)
+					klog.V(5).InfoS(common.AllocatedCardsInsufficientRequest, "pod", klog.KObj(pod), "request", originReq, "allocated", len(combination))
+					return false, tmpDevs, common.GenReason(reason, int(originReq))
+				}
 				tmpDevs[k.Type] = combination
 			}
 			klog.V(5).InfoS("device allocate success", "pod", klog.KObj(pod), "best device combination", tmpDevs)
@@ -669,9 +674,16 @@ func hasNetworkID(devices []*device.DeviceUsage) bool {
 }
 
 func (npudev *Devices) computeBestCombination(nodeInfo *device.NodeInfo, reqNum int, containerDevices device.ContainerDevices) device.ContainerDevices {
+	if nodeInfo == nil || nodeInfo.Devices == nil {
+		if len(containerDevices) > reqNum {
+			return containerDevices[:reqNum]
+		}
+		return containerDevices
+	}
 	deviceMap := make(map[string]*device.DeviceInfo)
-	for _, dev := range nodeInfo.Devices[npudev.config.CommonWord] {
-		deviceMap[dev.ID] = &dev
+	for i := range nodeInfo.Devices[npudev.config.CommonWord] {
+		dev := &nodeInfo.Devices[npudev.config.CommonWord][i]
+		deviceMap[dev.ID] = dev
 	}
 	networkDeviceMap := make(map[int]device.ContainerDevices)
 	for _, containerDevice := range containerDevices {

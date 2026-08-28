@@ -3303,3 +3303,125 @@ func TestFit_CoresValidation(t *testing.T) {
 		assert.Equal(t, reason, "core limit out of range")
 	})
 }
+
+func TestDevices_Fit_NilNodeInfoWithTopology(t *testing.T) {
+	dev := &Devices{
+		config: VNPUConfig{
+			ChipName:          "910A",
+			CommonWord:        "Ascend910A",
+			ResourceName:      "huawei.com/Ascend910A",
+			MemoryAllocatable: 32768,
+			MemoryCapacity:    32768,
+		},
+	}
+	devices := []*device.DeviceUsage{
+		{
+			ID:         "dev-0",
+			Type:       "Ascend910A",
+			Count:      1,
+			Totalmem:   32768,
+			Totalcore:  100,
+			Health:     true,
+			CustomInfo: map[string]any{"NetworkID": float64(0)},
+		},
+		{
+			ID:         "dev-1",
+			Type:       "Ascend910A",
+			Count:      1,
+			Totalmem:   32768,
+			Totalcore:  100,
+			Health:     true,
+			CustomInfo: map[string]any{"NetworkID": float64(0)},
+		},
+		{
+			ID:         "dev-2",
+			Type:       "Ascend910A",
+			Count:      1,
+			Totalmem:   32768,
+			Totalcore:  100,
+			Health:     true,
+			CustomInfo: map[string]any{"NetworkID": float64(0)},
+		},
+	}
+	req := device.ContainerDeviceRequest{
+		Nums:     2,
+		Type:     "Ascend910A",
+		Memreq:   16384,
+		Coresreq: 50,
+	}
+	pod := &corev1.Pod{}
+	allocated := &device.PodDevices{}
+
+	// nodeInfo is nil here; prior to fix, this panics with nil pointer dereference in computeBestCombination
+	fit, res, _ := dev.Fit(devices, req, pod, nil, allocated)
+	if !fit {
+		t.Fatalf("expected fit to succeed with nil nodeInfo, got false")
+	}
+	if len(res["Ascend910A"]) != 2 {
+		t.Fatalf("expected 2 devices allocated, got %d", len(res["Ascend910A"]))
+	}
+}
+
+func TestDevices_Fit_TopologyInsufficientCombination(t *testing.T) {
+	dev := &Devices{
+		config: VNPUConfig{
+			ChipName:          "910A",
+			CommonWord:        "Ascend910A",
+			ResourceName:      "huawei.com/Ascend910A",
+			MemoryAllocatable: 32768,
+			MemoryCapacity:    32768,
+		},
+	}
+	devices := []*device.DeviceUsage{
+		{
+			ID:         "dev-0",
+			Type:       "Ascend910A",
+			Count:      1,
+			Totalmem:   32768,
+			Totalcore:  100,
+			Health:     true,
+			CustomInfo: map[string]any{"NetworkID": float64(0)},
+		},
+		{
+			ID:         "dev-1",
+			Type:       "Ascend910A",
+			Count:      1,
+			Totalmem:   32768,
+			Totalcore:  100,
+			Health:     true,
+			CustomInfo: map[string]any{"NetworkID": float64(0)},
+		},
+	}
+	req := device.ContainerDeviceRequest{
+		Nums:     3, // requests 3 devices, but only 2 available
+		Type:     "Ascend910A",
+		Memreq:   16384,
+		Coresreq: 50,
+	}
+	pod := &corev1.Pod{}
+	allocated := &device.PodDevices{}
+
+	nodeInfo := &device.NodeInfo{
+		ID: "node1",
+		Devices: map[string][]device.DeviceInfo{
+			"Ascend910A": {
+				{
+					ID:         "dev-0",
+					CustomInfo: map[string]any{"NetworkID": float64(0)},
+				},
+				{
+					ID:         "dev-1",
+					CustomInfo: map[string]any{"NetworkID": float64(0)},
+				},
+			},
+		},
+	}
+
+	fit, _, reason := dev.Fit(devices, req, pod, nodeInfo, allocated)
+	if fit {
+		t.Fatalf("expected fit to fail when insufficient cards for request, got true")
+	}
+	if reason == "" {
+		t.Fatalf("expected failure reason to be recorded, got empty string")
+	}
+}
